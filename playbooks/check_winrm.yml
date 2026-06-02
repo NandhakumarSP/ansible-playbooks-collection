@@ -1,0 +1,76 @@
+---
+# Bootstrap WinRM on Windows hosts that don't have it enabled yet.
+# Uses wmiexec.py (impacket) over SMB to turn WinRM on, then records which
+# hosts were enabled so disable_winrm.yml can revert them afterwards.
+#
+# Credentials are expected from Ansible Vault or --extra-vars. NEVER hardcode them:
+#   ansible-playbook playbooks/check_winrm.yml \
+#     -e "winrm_domain=example.com winrm_user=Administrator winrm_password=$ADMIN_PW"
+- name: Bootstrap WinRM on Windows hosts
+  hosts: localhost
+  gather_facts: no
+
+  vars:
+    winrm_domain: "{{ winrm_domain | default('example.com') }}"
+    winrm_user: "{{ winrm_user | default('Administrator') }}"
+    winrm_password: "{{ winrm_password | default('CHANGE_ME') }}"   # supply via vault / --extra-vars
+    windows_hosts: "{{ groups['windows'] }}"
+
+  tasks:
+    - name: Check if WinRM port 5985 is open
+      shell: nc -z -w3 {{ item }} 5985
+      register: winrm_check
+      failed_when: false
+      changed_when: false
+      ignore_errors: yes
+      loop: "{{ windows_hosts }}"
+
+    - name: Show hosts where WinRM is already running
+      debug:
+        msg: "WinRM already active on {{ item.item }}"
+      when: item.rc == 0
+      loop: "{{ winrm_check.results }}"
+
+    - name: Get hosts where WinRM is NOT running
+      set_fact:
+        winrm_targets: "{{ winrm_check.results | selectattr('rc', 'ne', 0) | map(attribute='item') | list }}"
+
+    - name: Enable WinRM using WMIExec
+      shell: wmiexec.py '{{ winrm_domain }}/{{ winrm_user }}:{{ winrm_password }}@{{ item }}' "powershell -ExecutionPolicy Bypass -Command \"Set-Service -Name WinRM -StartupType Automatic; Start-Service WinRM; winrm quickconfig -quiet; Enable-NetFirewallRule -Name WINRM-HTTP-In-TCP\""
+      register: wmi_result
+      failed_when: false
+      ignore_errors: yes
+      no_log: true        # don't echo the command (it contains the password)
+      loop: "{{ winrm_targets }}"
+
+    - name: Wait for WinRM to start
+      wait_for:
+        host: "{{ item.item }}"
+        port: 5985
+        timeout: 120
+      when: item.rc != 0
+      loop: "{{ winrm_check.results }}"
+      retries: 5
+      delay: 10
+      register: wait_result
+      until: wait_result is succeeded
+      ignore_errors: yes
+
+    - name: Build list of hosts enabled by this run
+      set_fact:
+        winrm_enabled_hosts: "{{ winrm_check.results | selectattr('rc', 'ne', 0) | map(attribute='item') | list }}"
+
+    - name: Save enabled hosts for the disable playbook
+      copy:
+        content: |
+          winrm_enabled_hosts:
+          {% for host in winrm_enabled_hosts %}
+            - {{ host }}
+          {% endfor %}
+        dest: "{{ playbook_dir }}/winrm_enabled_hosts.yml"
+        mode: '0600'
+      when: winrm_enabled_hosts | length > 0
+
+    - name: Show hosts that were enabled
+      debug:
+        msg: "WinRM enabled on (will be disabled later): {{ winrm_enabled_hosts }}"

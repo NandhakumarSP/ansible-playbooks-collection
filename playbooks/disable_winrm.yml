@@ -1,0 +1,65 @@
+---
+# Disable WinRM on the hosts that check_winrm.yml turned on (reads winrm_enabled_hosts.yml).
+# Credentials via Vault / --extra-vars — never hardcoded.
+- name: Disable WinRM on hosts that were enabled by check_winrm
+  hosts: localhost
+  gather_facts: no
+
+  vars:
+    winrm_domain: "{{ winrm_domain | default('example.com') }}"
+    winrm_user: "{{ winrm_user | default('Administrator') }}"
+    winrm_password: "{{ winrm_password | default('CHANGE_ME') }}"   # supply via vault / --extra-vars
+    enabled_hosts_file: "{{ playbook_dir }}/winrm_enabled_hosts.yml"
+
+  tasks:
+    - name: Check if enabled-hosts file exists
+      stat:
+        path: "{{ enabled_hosts_file }}"
+      register: hosts_file
+
+    - name: Fail if no hosts file found
+      fail:
+        msg: "No winrm_enabled_hosts.yml found. Run check_winrm.yml first."
+      when: not hosts_file.stat.exists
+
+    - name: Load list of hosts enabled by check_winrm
+      include_vars:
+        file: "{{ enabled_hosts_file }}"
+        name: loaded_vars
+
+    - name: Set hosts list
+      set_fact:
+        winrm_enabled_hosts: "{{ loaded_vars.winrm_enabled_hosts }}"
+
+    - name: Show hosts that will have WinRM disabled
+      debug:
+        msg: "Will disable WinRM on: {{ winrm_enabled_hosts }}"
+
+    - name: Disable WinRM via WMIExec (SMB / port 445)
+      shell: >
+        wmiexec.py '{{ winrm_domain }}/{{ winrm_user }}:{{ winrm_password }}@{{ item }}'
+        "powershell -ExecutionPolicy Bypass -Command
+        \"Stop-Service WinRM -Force;
+        Set-Service WinRM -StartupType Disabled;
+        Disable-NetFirewallRule -Name WINRM-HTTP-In-TCP\""
+      loop: "{{ winrm_enabled_hosts }}"
+      ignore_errors: yes
+      no_log: true
+
+    - name: Verify WinRM is stopped on each host
+      shell: nc -z -w3 {{ item }} 5985
+      register: verify_check
+      failed_when: false
+      changed_when: false
+      loop: "{{ winrm_enabled_hosts }}"
+
+    - name: Show disable results
+      debug:
+        msg: >-
+          {{ item.item }} : {{ 'WinRM DISABLED (port closed)' if item.rc != 0 else 'WARNING - still reachable' }}
+      loop: "{{ verify_check.results }}"
+
+    - name: Cleanup - remove enabled-hosts file
+      file:
+        path: "{{ enabled_hosts_file }}"
+        state: absent

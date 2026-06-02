@@ -1,0 +1,29 @@
+---
+# Send a test email via SMTP. All values come from vars you supply — never
+# hardcode the SMTP password; pass it via Ansible Vault or --extra-vars.
+- name: Send test email
+  hosts: localhost
+  gather_facts: no
+
+  vars:
+    smtp_server: "{{ smtp_server | default('smtp.example.com') }}"
+    smtp_port: "{{ smtp_port | default(587) }}"
+    smtp_user: "{{ smtp_user | default('user@example.com') }}"
+    smtp_pass: "{{ smtp_pass | default('CHANGE_ME') }}"   # supply via vault / --extra-vars
+    email_from: "{{ email_from | default('user@example.com') }}"
+    email_to: "{{ email_to | default('recipient@example.com') }}"
+
+  tasks:
+    - name: Send test email
+      mail:
+        host: "{{ smtp_server }}"
+        port: "{{ smtp_port }}"
+        username: "{{ smtp_user }}"
+        password: "{{ smtp_pass }}"
+        sender: "{{ email_from }}"
+        to: "{{ email_to }}"
+        subject: "Ansible Test Email"
+        body: "This is a test email sent from Ansible."
+        secure: starttls
+      no_log: true
+      delegate_to: localhost

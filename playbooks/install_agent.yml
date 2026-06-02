@@ -1,0 +1,58 @@
+---
+# Install (or upgrade) a Windows MSI agent across the [windows] group, then
+# verify the service process is running. Place your MSI under ../files/.
+- name: Install Windows agent (MSI)
+  hosts: windows
+  gather_facts: yes
+
+  vars:
+    agent_msi: "{{ playbook_dir }}/../files/agent.msi"
+    agent_dest: 'C:\Temp\agent.msi'
+    agent_process: "Agent"
+
+  tasks:
+    - name: Ensure temp directory exists
+      win_file:
+        path: 'C:\Temp'
+        state: directory
+
+    - name: Copy agent MSI to host
+      win_copy:
+        src: "{{ agent_msi }}"
+        dest: "{{ agent_dest }}"
+
+    - name: Install or upgrade agent
+      win_package:
+        path: "{{ agent_dest }}"
+        state: present
+        arguments: /qn /norestart
+      register: install_result
+      retries: 3
+      delay: 10
+      until: install_result is not failed
+
+    - name: Check if agent process is running
+      win_shell: |
+        if (Get-Process -Name "{{ agent_process }}" -ErrorAction SilentlyContinue) {
+          Write-Output "RUNNING"
+        } else {
+          Write-Output "NOT_RUNNING"
+        }
+      register: agent_status
+      changed_when: false
+
+    - name: Determine install status
+      set_fact:
+        host_status: >-
+          {% if install_result.changed %}INSTALLED
+          {% elif agent_status.stdout.strip() == "RUNNING" %}RUNNING
+          {% else %}NOT_RUNNING{% endif %}
+
+    - name: Show host result
+      debug:
+        msg: "{{ inventory_hostname }} : {{ host_status | trim }}"
+
+    - name: Remove the copied MSI
+      ansible.windows.win_file:
+        path: "{{ agent_dest }}"
+        state: absent

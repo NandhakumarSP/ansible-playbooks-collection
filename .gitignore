@@ -1,0 +1,27 @@
+# Real inventories (hold hosts + credentials) — keep only the .example templates
+inventory/*.ini
+!inventory/*.ini.example
+
+# Vault and secrets
+group_vars/**/vault.yml
+*vault*.yml
+.vault_pass
+*.env
+
+# Runtime artifacts
+ansible.log
+*.retry
+winrm_enabled_hosts.yml
+ara.sqlite
+*.sqlite
+
+# Agent binaries (don't commit MSIs)
+files/
+*.msi
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

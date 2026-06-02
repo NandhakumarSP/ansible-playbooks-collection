@@ -1,0 +1,57 @@
+---
+# Uninstall a Windows agent via a one-shot SYSTEM scheduled task running the
+# bundled uninstaller (handles uninstallers that can't run directly over WinRM).
+- name: Uninstall Windows agent via scheduled task
+  hosts: windows
+  gather_facts: yes
+
+  vars:
+    agent_path: 'C:\Program Files\Agent'
+    agent_process: "Agent"
+    uninstall_task: "RunUninstaller"
+    uninstaller_exe: "{{ agent_path }}\\unins000.exe"
+
+  tasks:
+    - name: Check if agent install path exists
+      ansible.windows.win_stat:
+        path: "{{ agent_path }}"
+      register: install_path
+
+    - name: Kill agent process before uninstall
+      win_shell: |
+        if (Get-Process -Name "{{ agent_process }}" -ErrorAction SilentlyContinue) {
+            Stop-Process -Name "{{ agent_process }}" -Force
+            Stop-Process -Name "Updater" -Force
+        }
+      ignore_errors: yes
+      changed_when: false
+      when: install_path.stat.exists
+
+    - name: Create scheduled task to run uninstaller as SYSTEM
+      win_shell: |
+        $time = (Get-Date).AddSeconds(70).ToString("yyyy-MM-ddTHH:mm:ss")
+        $action = New-ScheduledTaskAction -Execute "{{ uninstaller_exe }}" -Argument "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+        $trigger = New-ScheduledTaskTrigger -Once -At $time
+        Register-ScheduledTask -TaskName "{{ uninstall_task }}" -Action $action -Trigger $trigger -User "SYSTEM" -RunLevel Highest -Force
+      when: install_path.stat.exists
+
+    - name: Wait for the uninstaller to finish
+      win_shell: Start-Sleep -Seconds 300
+      changed_when: false
+      when: install_path.stat.exists
+
+    - name: Remove the scheduled task (cleanup)
+      community.windows.win_scheduled_task:
+        name: "{{ uninstall_task }}"
+        state: absent
+      ignore_errors: yes
+
+    - name: Verify agent removal
+      win_shell: |
+        if (Test-Path "{{ agent_path }}") { Write-Output "FOLDER_EXISTS" } else { Write-Output "REMOVED" }
+      register: agent_status
+      changed_when: false
+
+    - name: Show host uninstall result
+      debug:
+        msg: "{{ inventory_hostname }} : {{ agent_status.stdout | trim }}"

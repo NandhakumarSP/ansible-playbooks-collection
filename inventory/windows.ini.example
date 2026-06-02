@@ -1,0 +1,16 @@
+# Copy to windows.ini and fill in your hosts.
+# DO NOT commit windows.ini with real credentials — it is git-ignored.
+# Prefer Ansible Vault for the password (see README) instead of plaintext here.
+
+[windows]
+10.0.0.11
+10.0.0.12
+
+[windows:vars]
+ansible_connection=winrm
+ansible_user=Administrator
+ansible_password=CHANGE_ME            ; better: vault-encrypted var
+ansible_winrm_transport=ntlm
+ansible_port=5985
+ansible_winrm_scheme=http
+ansible_winrm_server_cert_validation=ignore
